@@ -278,3 +278,7 @@ And for multiple 3D objects stacked together, one can do
     }
     myObjects = [object1, object2]  # dictionary of objects
     phantom = TomoP3D.Object(phantom_size, myObjects) # which will generate 256^3 phantom
+
+.. [SX2018] D. Kazantsev et al. (2018), *TomoPhantom, a software package to generate
+   2D-4D analytical phantoms for CT image reconstruction algorithm benchmarks*,
+   SoftwareX 7, 150-155. https://doi.org/10.1016/j.softx.2018.05.003

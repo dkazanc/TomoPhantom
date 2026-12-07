@@ -1,13 +1,27 @@
 .. _where_to_start:
 
 Where to start?
-***************
+===============
 
-Once TomoPhantom is installed, see :ref:`ref_installation`, one can look into how to :ref:`howto_buildphantoms`. It is also recommended to have a quick read 
-of :ref:`ref_glossary`, to be in-sync with the terminology used in Documentation. 
+Install TomoPhantom and its compiled library using :ref:`ref_installation`.
+Then follow the tutorials in this order:
 
-If one needs a quick try and hands-on experience, please go straight to :ref:`tutorials_content` and follow them in the presented order. 
-It is also useful to clone the `Github repository <https://github.com/dkazanc/TomoPhantom/tree/master/tomophantom/>`_ and go over Demos, however, some Demos might be obsolete.
-In future, we would like to move things from Demos to Jupyter notebooks that are part of Tutorials at the moment. 
+#. :ref:`tutorial_model`: generate an image and analytical projections from a
+   library model. This runs on the CPU.
+#. :ref:`tutorial_object`: define your own analytical objects. This also runs
+   on the CPU.
+#. :doc:`../jup_notebooks/model2D`: add noise and compare FBP with Fourier
+   inversion using ToMoBAR.
+#. :doc:`../jup_notebooks/model3D`: simulate flat fields, normalise projections,
+   reconstruct a volume and estimate projection shifts.
+#. :doc:`../jup_notebooks/Random2Dphantom_artifacts`: generate random objects,
+   simulate artefacts and try TV-regularised FISTA.
 
-Thanks for using TomoPhantom!
+The reconstruction notebooks require an NVIDIA GPU, ToMoBAR >=2026.4,
+ASTRA >=2.5 and CuPy >=14. They use the refactored ToMoBAR API and are
+incompatible with ToMoBAR 2026.3 and earlier. Read the saved outputs without a
+GPU, or run the cells in order in a compatible environment.
+
+Use :ref:`ref_glossary` for terminology and :ref:`ref_object_api` for object
+parameters. More examples are available in the repository's
+`Demos directory <https://github.com/dkazanc/TomoPhantom/tree/master/Demos>`_.

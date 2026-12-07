@@ -8,9 +8,9 @@ Script to generate 2D analytical phantoms and their sinograms with added noise a
 then reconstructed using ToMoBAR
 
 >>>>> Dependencies (reconstruction): <<<<<
-1. ASTRA toolbox
-2. ToMoBAR
-3. CuPy
+1. ASTRA toolbox >= 2.5 (NVIDIA GPU required)
+2. ToMoBAR >= 2026.4
+3. CuPy >= 14
 
 @author: Daniil Kazantsev
 """
@@ -81,26 +81,40 @@ plt.colorbar(ticks=[0, 150, 250], orientation="vertical")
 plt.title("{}" "{}".format("Analytical noisy sinogram with artefacts.", model))
 # %%
 # initialise tomobar DIRECT reconstruction class ONCE
-from tomobar.methodsDIR import RecToolsDIR
+from tomobar.reconstruction.direct import DirectReconstructor
+from tomobar.geometry import (
+    Parallel2DGeometry,
+    Parallel3DGeometry,
+    Volume2DGeometry,
+    Volume3DGeometry,
+)
 
-RectoolsDIR = RecToolsDIR(
-    DetectorsDimH=P,  # DetectorsDimH # detector dimension (horizontal)
-    DetectorsDimH_pad=0,  # Padding size of horizontal detector
-    DetectorsDimV=None,  # DetectorsDimV # detector dimension (vertical) for 3D case only
-    CenterRotOffset=None,  # Center of Rotation (CoR) scalar (for 3D case only)
-    AnglesVec=angles_rad,  # array of angles in radians
-    ObjSize=N_size,  # a scalar to define reconstructed object dimensions
-    device_projector="cpu",
+RectoolsDIR = DirectReconstructor(
+    projection_geometry=Parallel2DGeometry(
+        angles=angles_rad, detector_shape=(P,), centre_of_rotation=0.0
+    ),
+    volume_geometry=Volume2DGeometry(shape=(N_size, N_size)),
+    detector_padding=0,
+    device_index=0,
 )
 # %%
 print("%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%")
-print("Reconstructing analytical sinogram using Fourier Slice method")
+print("Reconstructing analytical sinogram using Fourier inversion method")
 print("%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%")
-RecFourier = RectoolsDIR.FOURIER(sino_an, method="linear")
+with DirectReconstructor(
+    # TomoP2D sinograms need reversed angles with the 3D single-slice projector.
+    projection_geometry=Parallel3DGeometry.tomography(
+        angles=-angles_rad, detector_shape=(1, P)
+    ),
+    volume_geometry=Volume3DGeometry(shape=(1, N_size, N_size)),
+) as fourier_rec:
+    import cupy as cp
+
+    RecFourier = cp.asnumpy(fourier_rec.FOURIER_INV(sino_an[None, :, :]))[0]
 plt.figure()
 plt.imshow(RecFourier, vmin=0, vmax=1, cmap="BuPu")
 plt.colorbar(ticks=[0, 0.5, 1], orientation="vertical")
-plt.title("Fourier slice reconstruction")
+plt.title("Fourier inversion reconstruction")
 # %%
 print("%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%")
 print("Reconstructing analytical sinogram using FBP (tomobar)...")
@@ -133,41 +147,38 @@ plt.title("FBP reconsrtuction differences")
 # %%
 # ! you will need to have CuPy installed to be able to run iterative methods
 import cupy as cp
-from tomobar.methodsIR_CuPy import RecToolsIRCuPy
+from tomobar.reconstruction.iterative import IterativeReconstructor
+from tomobar.options import Regularisation
 
-input_data_labels = ["angles", "detX"]
-
-Rectools = RecToolsIRCuPy(
-    DetectorsDimH=P,  # DetectorsDimH # detector dimension (horizontal)
-    DetectorsDimH_pad=0,  # Padding size of horizontal detector
-    DetectorsDimV=None,  # DetectorsDimV # detector dimension (vertical) for 3D case only
-    CenterRotOffset=0.0,  # Center of Rotation (CoR) scalar (for 3D case only)
-    AnglesVec=angles_rad,  # array of angles in radians
-    ObjSize=N_size,  # a scalar to define reconstructed object dimensions
-    device_projector=0,
-    OS_number=1,  # The number of ordered subsets
+Rectools = IterativeReconstructor(
+    # TomoP2D sinograms need reversed angles with the 3D single-slice projector.
+    projection_geometry=Parallel3DGeometry.tomography(
+        angles=-angles_rad, detector_shape=(1, P), centre_of_rotation=0.0
+    ),
+    volume_geometry=Volume3DGeometry(shape=(1, N_size, N_size)),
+    detector_padding=0,
+    device_index=0,
+    num_subsets=1,
 )
 
 # %%
 print("%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%")
 print("Reconstructing analytical sinogram using SIRT (tomobar)...")
 print("%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%")
-# prepare dictionaries with parameters:
-_data_ = {
-    "projection_data": cp.asarray(sino_an),
-    "data_axes_labels_order": input_data_labels,
-}  # data dictionary
-_algorithm_ = {"iterations": 250}
+# Configure projections and solver settings:
+projections = cp.asarray(sino_an)
+iterations = 250
 
-SIRTrec_ideal = cp.asnumpy(Rectools.SIRT(_data_, _algorithm_))  # ideal reconstruction
+SIRTrec_ideal = cp.asnumpy(
+    Rectools.SIRT(projections, iterations=iterations)
+)  # ideal reconstruction
 
 
-_data_ = {
-    "projection_data": cp.asarray(noisy_zing_stripe),
-    "data_axes_labels_order": input_data_labels,
-}  # data dictionary
+projections = cp.asarray(noisy_zing_stripe)
 
-SIRTrec_error = cp.asnumpy(Rectools.SIRT(_data_, _algorithm_))  # error reconstruction
+SIRTrec_error = cp.asnumpy(
+    Rectools.SIRT(projections, iterations=iterations)
+)  # error reconstruction
 
 plt.figure()
 plt.subplot(121)
@@ -190,38 +201,31 @@ plt.title("SIRT reconsrtuction differences")
 print("%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%")
 print("Reconstructing using FISTA-OS-TV method (tomobar)")
 print("%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%")
-Rectools = RecToolsIRCuPy(
-    DetectorsDimH=P,  # DetectorsDimH # detector dimension (horizontal)
-    DetectorsDimH_pad=0,  # Padding size of horizontal detector
-    DetectorsDimV=None,  # DetectorsDimV # detector dimension (vertical) for 3D case only
-    CenterRotOffset=0.0,  # Center of Rotation (CoR) scalar (for 3D case only)
-    AnglesVec=angles_rad,  # array of angles in radians
-    ObjSize=N_size,  # a scalar to define reconstructed object dimensions
-    device_projector=0,
-    OS_number=10,  # The number of ordered subsets
+Rectools.close()
+Rectools = IterativeReconstructor(
+    # TomoP2D sinograms need reversed angles with the 3D single-slice projector.
+    projection_geometry=Parallel3DGeometry.tomography(
+        angles=-angles_rad, detector_shape=(1, P), centre_of_rotation=0.0
+    ),
+    volume_geometry=Volume3DGeometry(shape=(1, N_size, N_size)),
+    detector_padding=0,
+    device_index=0,
+    num_subsets=10,
 )
 
-# prepare dictionaries with parameters:
-_data_ = {
-    "projection_data": cp.asarray(noisy_zing_stripe),
-    "data_axes_labels_order": input_data_labels,
-}  # data dictionary
+# Configure projections and solver settings:
+projections = cp.asarray(noisy_zing_stripe)
 
-lc = Rectools.powermethod(
-    _data_
-)  # calculate Lipschitz constant (run once to initialise)
-_algorithm_ = {"iterations": 15, "lipschitz_const": lc}
+lc = Rectools.powermethod()  # calculate Lipschitz constant (run once to initialise)
+iterations = 15
 
-_regularisation_ = {
-    "method": "PD_TV",  # Selected regularisation method
-    "regul_param": 0.0005,  # Regularisation parameter
-    "iterations": 40,  # The number of regularisation iterations
-    "half_precision": True,  # enabling half-precision calculation
-}
+tv = Regularisation(method="PD_TV", iterations=60, half_precision=True, strength=20)
 
 
 # Run FISTA reconstrucion algorithm with regularisation
-RecFISTA_reg = Rectools.FISTA(_data_, _algorithm_, _regularisation_)
+RecFISTA_reg = Rectools.FISTA(
+    projections, iterations=iterations, lipschitz_constant=lc, regularisation=tv
+)
 
 
 RecFISTA_reg = cp.asnumpy(RecFISTA_reg[0, :, :])
@@ -241,7 +245,7 @@ from tomophantom.artefacts import artefacts_mix
 # forming dictionaries with artefact types
 _noise_ = {
     "noise_type": "Poisson",
-    "noise_sigma": 200000,  # noise amplitude
+    "noise_amplitude": 200000,  # noise amplitude
     "noise_seed": 0,
 }
 
@@ -287,3 +291,7 @@ plt.colorbar(ticks=[0, 0.5, 1], orientation="vertical")
 plt.title("FBP reconstruction from sinogram with Fresnel propagator")
 plt.show()
 # %%
+
+# Release cached ASTRA projector handles.
+Rectools.close()
+RectoolsDIR.close()

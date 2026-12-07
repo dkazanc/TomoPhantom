@@ -4,13 +4,20 @@
 i23 reandom phantoms generator
 """
 
+# Reconstruction requires ToMoBAR >= 2026.4, ASTRA >= 2.5 and an NVIDIA GPU.
 import numpy as np
 import matplotlib.pyplot as plt
 
 from tomophantom import TomoP2D
 from tomophantom.TomoP2D import Objects2D
 from scipy.ndimage import gaussian_filter
-from tomobar.methodsDIR import RecToolsDIR
+from tomobar.reconstruction.direct import DirectReconstructor
+from tomobar.geometry import (
+    Parallel2DGeometry,
+    Parallel3DGeometry,
+    Volume2DGeometry,
+    Volume3DGeometry,
+)
 from tomophantom.artefacts import artefacts_mix
 import random
 
@@ -160,20 +167,24 @@ Object_crystal = gaussian_filter(Object5, sigma=3)
 Object -= Object_crystal
 
 # forming dictionaries with artifact types
-_noise_ = {"type": "Gaussian", "sigma": 0.1, "seed": None}  # noise amplitude
+_noise_ = {
+    "noise_type": "Gaussian",
+    "noise_amplitude": 0.1,
+    "noise_seed": None,
+}  # noise amplitude
 
 # adding zingers and stripes
-_zingers_ = {"percentage": 0.5, "modulus": 50}
+_zingers_ = {"zingers_percentage": 0.5, "zingers_modulus": 50}
 
 _stripes_ = {
-    "percentage": 1.2,
-    "maxthickness": 3.0,
-    "intensity": 0.25,
-    "type": "partial",
-    "variability": 0.005,
+    "stripes_percentage": 1.2,
+    "stripes_maxthickness": 3.0,
+    "stripes_intensity": 0.25,
+    "stripes_type": "partial",
+    "stripes_variability": 0.005,
 }
 
-Object = artefacts_mix(Object, _noise_, _zingers_, _stripes_, _sinoshifts_={})
+Object = artefacts_mix(Object, **_noise_, **_zingers_, **_stripes_)
 
 Object = gaussian_filter(Object, sigma=3)
 
@@ -193,32 +204,31 @@ angles = np.linspace(0.0, 179.9, angles_num, dtype="float32")
 angles_rad = angles * (np.pi / 180.0)
 P = N_size  # detectors
 
-Rectools = RecToolsDIR(
-    DetectorsDimH=P,  # Horizontal detector dimension
-    DetectorsDimH_pad=0,  # Padding size of horizontal detector
-    DetectorsDimV=None,  # Vertical detector dimension (3D case)
-    CenterRotOffset=0.0,  # Center of Rotation scalar
-    AnglesVec=angles_rad,  # A vector of projection angles in radians
-    ObjSize=N_size,  # Reconstructed object dimensions (scalar)
-    device_projector="gpu",
+Rectools = DirectReconstructor(
+    projection_geometry=Parallel2DGeometry(
+        angles=angles_rad, detector_shape=(P,), centre_of_rotation=0.0
+    ),
+    volume_geometry=Volume2DGeometry(shape=(N_size, N_size)),
+    detector_padding=0,
+    device_index=0,
 )
 
-sino_num = Rectools.FORWPROJ(Object)
+sino_num = Rectools.forward(Object)
 
 _noise_ = {}
 _zingers_ = {}
 _sinoshifts_ = {}
 
 _stripes_ = {
-    "percentage": 0.75,
-    "maxthickness": 2.0,
-    "intensity": 0.15,
-    "type": "mix",
-    "variability": 0.005,
+    "stripes_percentage": 0.75,
+    "stripes_maxthickness": 2.0,
+    "stripes_intensity": 0.15,
+    "stripes_type": "full",
+    "stripes_variability": 0.005,
 }
 
 sino_num_artifacts = artefacts_mix(
-    sino_num, _noise_, _zingers_, _stripes_, _sinoshifts_
+    sino_num, **_noise_, **_zingers_, **_stripes_, **_sinoshifts_
 )
 
 plt.figure(3)
@@ -234,35 +244,34 @@ plt.imshow(FBPrec, vmin=0, vmax=1, cmap="gray")
 plt.colorbar(ticks=[0, 0.5, 1], orientation="vertical")
 plt.title("FBP reconstruction")
 # %%
-from tomobar.methodsIR import RecToolsIR
+from tomobar.reconstruction.iterative import IterativeReconstructor
+from tomobar.options import Regularisation
+import cupy as cp
 
-RectoolsIR = RecToolsIR(
-    DetectorsDimH=P,  # DetectorsDimH # detector dimension (horizontal)
-    DetectorsDimH_pad=0,  # Padding size of horizontal detector
-    DetectorsDimV=None,  # DetectorsDimV # detector dimension (vertical) for 3D case only
-    CenterRotOffset=None,  # Center of Rotation (CoR) scalar (for 3D case only)
-    AnglesVec=angles_rad,  # array of angles in radians
-    ObjSize=N_size,  # a scalar to define reconstructed object dimensions
-    datafidelity="LS",  # data fidelity, choose LS, PWLS (wip), GH (wip), Student (wip)
-    device_projector="gpu",
+RectoolsIR = IterativeReconstructor(
+    # TomoP2D sinograms need reversed angles with the 3D single-slice projector.
+    projection_geometry=Parallel3DGeometry.tomography(
+        angles=-angles_rad, detector_shape=(1, P), centre_of_rotation=0.0
+    ),
+    volume_geometry=Volume3DGeometry(shape=(1, N_size, N_size)),
+    detector_padding=0,
+    device_index=0,
+    num_subsets=1,
 )
 
-_data_ = {"projection_norm_data": sino_num_artifacts}  # data dictionary
-lc = RectoolsIR.powermethod(
-    _data_
-)  # calculate Lipschitz constant (run once to initialise)
-_algorithm_ = {"iterations": 350, "lipschitz_const": lc}
+projections = sino_num_artifacts
+lc = RectoolsIR.powermethod()  # calculate Lipschitz constant (run once to initialise)
+iterations = 350
 
-# adding regularisation using the CCPi regularisation toolkit
-_regularisation_ = {
-    "method": "PD_TV",
-    "regul_param": 0.001,
-    "iterations": 150,
-    "device_regulariser": "gpu",
-}
+# Configure native ToMoBAR TV regularisation.
+tv = Regularisation(method="PD_TV", iterations=150, strength=0.001)
 
 # Run FISTA reconstrucion algorithm with regularisation
-RecFISTA_reg = RectoolsIR.FISTA(_data_, _algorithm_, _regularisation_)
+RecFISTA_reg = cp.asnumpy(
+    RectoolsIR.FISTA(
+        projections, iterations=iterations, lipschitz_constant=lc, regularisation=tv
+    )
+)[0]
 
 plt.figure()
 plt.imshow(RecFISTA_reg, vmin=0, vmax=1, cmap="gray")
@@ -283,7 +292,6 @@ import matplotlib.pyplot as plt
 from tomophantom import TomoP3D
 from tomophantom.TomoP3D import Objects3D
 from scipy.ndimage import gaussian_filter
-from tomobar.methodsDIR import RecToolsDIR
 from tomophantom.artefacts import artefacts_mix
 import random
 
@@ -475,17 +483,17 @@ angles = np.linspace(0.0, 179.9, angles_num, dtype="float32")
 angles_rad = angles * (np.pi / 180.0)
 P = N_size  # detectors
 
-Rectools = RecToolsDIR(
-    DetectorsDimH=P,  # Horizontal detector dimension
-    DetectorsDimH_pad=0,  # Padding size of horizontal detector
-    DetectorsDimV=N_size,  # Vertical detector dimension (3D case)
-    CenterRotOffset=0.0,  # Center of Rotation scalar
-    AnglesVec=angles_rad,  # A vector of projection angles in radians
-    ObjSize=N_size,  # Reconstructed object dimensions (scalar)
-    device_projector="gpu",
+Rectools.close()
+Rectools = DirectReconstructor(
+    projection_geometry=Parallel3DGeometry.tomography(
+        angles=angles_rad, detector_shape=(N_size, P), centre_of_rotation=0.0
+    ),
+    volume_geometry=Volume3DGeometry(shape=(N_size, N_size, N_size)),
+    detector_padding=0,
+    device_index=0,
 )
 
-projection_data3D = Rectools.FORWPROJ(Object)
+projection_data3D = Rectools.forward(Object)
 intens_max_clean = np.max(projection_data3D)
 
 _fresnel_propagator_ = {
@@ -495,25 +503,25 @@ _fresnel_propagator_ = {
 }
 projection_data3D_fresnel = artefacts_mix(projection_data3D, **_fresnel_propagator_)
 # %%
-[projData3D_noisy, flatsSIM] = synth_flats(
+[projData3D_noisy, flatsSIM, speckles] = synth_flats(
     projection_data3D_fresnel,
     source_intensity=I0,
-    source_variation=0.01,
-    arguments_Bessel=(1, 10, 10, 12),
+    detectors_miscallibration=0.01,
+    arguments_Bessel=(1, 10),
     specklesize=15,
     kbar=0.3,
-    jitter=0.1,
+    jitter_projections=0.1,
     sigmasmooth=3,
     flatsnum=flatsnum,
 )
 # del projData3D_analyt
 
 print("Normalise projections using ToMoBAR software")
-from tomobar.supp.suppTools import normaliser
+from tomobar.preprocessing import normaliser
 
 # normalise the data, the required format is [detectorsX, Projections, detectorsY]
 projData3D_norm = normaliser(
-    projData3D_noisy, flatsSIM, darks=None, log="true", method="mean"
+    projData3D_noisy, flatsSIM, darks=None, log=True, method="mean", axis=1
 )
 
 # del projData3D_noisy
@@ -532,16 +540,14 @@ plt.title("Tangentogram view")
 plt.show()
 
 # %%
-from tomobar.methodsDIR import RecToolsDIR
 
-RectoolsDIR = RecToolsDIR(
-    DetectorsDimH=P,  # DetectorsDimH # detector dimension (horizontal)
-    DetectorsDimH_pad=0,  # Padding size of horizontal detector
-    DetectorsDimV=N_size,  # DetectorsDimV # detector dimension (vertical) for 3D case only
-    CenterRotOffset=None,  # Center of Rotation (CoR) scalar (for 3D case only)
-    AnglesVec=angles_rad,  # array of angles in radians
-    ObjSize=N_size,  # a scalar to define reconstructed object dimensions
-    device_projector="gpu",
+RectoolsDIR = DirectReconstructor(
+    projection_geometry=Parallel3DGeometry.tomography(
+        angles=angles_rad, detector_shape=(N_size, P), centre_of_rotation=0.0
+    ),
+    volume_geometry=Volume3DGeometry(shape=(N_size, N_size, N_size)),
+    detector_padding=0,
+    device_index=0,
 )
 
 print("Reconstruction using FBP from tomobar")
@@ -566,3 +572,8 @@ plt.title("3D Reconstruction, sagittal view")
 plt.show()
 
 # %%
+
+# Release cached ASTRA projector handles.
+Rectools.close()
+RectoolsDIR.close()
+RectoolsIR.close()

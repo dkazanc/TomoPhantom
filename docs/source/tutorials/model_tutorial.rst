@@ -1,50 +1,67 @@
 .. _tutorial_model:
 
-Phantoms using models
-*********************
+Build a phantom from a library model
+====================================
 
-This tutorial shows how to build 2D phantoms using already pre-existing :ref:`ref_glossary_model` stored in :ref:`ref_glossary_library`.
-One can also see `Demos <https://github.com/dkazanc/TomoPhantom/tree/master/Demos>`_ on how to build 3D or dynamic phantoms and hands-on experience. 
+A model stores a collection of analytical objects in a library file. This
+example generates both an image and its analytical sinogram from model 4.
+TomoPhantom and its compiled library are required; this tutorial runs on the
+CPU and does not require ToMoBAR or a GPU. See :ref:`ref_installation` first.
 
-.. code-block:: python
+Generate the image
+------------------
 
-    import tomophantom
-    from tomophantom import TomoP2D
-
-    model = 4  # select a model number from the library file (Phantom2DLibrary)
-    N_size = 512  # set the desired dimension of the phantom
-
-    path = os.path.dirname(tomophantom.__file__)  
-    path_library2D = os.path.join(path, "phantomlib", "Phantom2DLibrary.dat") # path to the parameters file
-
-    phantom_2D = TomoP2D.Model(model, N_size, path_library2D) # Generate a N_size x N_size phantom (2D)
-
-.. figure::  ../_static/tutorials/model4.png
-    :scale: 70 %
-    :alt: model 4
-
-One can also create a projection data (sinogram for 2D phantom) by pointing to the same model number in the library file.
+Locate the library relative to the installed package rather than the current
+working directory. Model numbers refer to entries in that file; see
+:ref:`howto_libraries` for the available libraries and how to edit them.
 
 .. code-block:: python
 
+    from pathlib import Path
+    import matplotlib.pyplot as plt
+    import numpy as np
     import tomophantom
     from tomophantom import TomoP2D
 
-    model = 4  # select a model number from the library file (Phantom2DLibrary)
-    N_size = 512  # set the desired dimension of the phantom
+    model = 4
+    N_size = 128
+    library = Path(tomophantom.__file__).parent / "phantomlib" / "Phantom2DLibrary.dat"
+    phantom = TomoP2D.Model(model, N_size, str(library))
+    assert phantom.shape == (N_size, N_size)
 
-    path = os.path.dirname(tomophantom.__file__)  
-    path_library2D = os.path.join(path, "phantomlib", "Phantom2DLibrary.dat") # path to the parameters file
+    plt.imshow(phantom, cmap="gray", vmin=0, vmax=1)
+    plt.title("Library model 4")
+    plt.colorbar()
+    plt.show()
 
-    # Parameters to generate a sinogram
-    angles_num = int(0.5 * np.pi * N_size)
-    angles = np.linspace(0.0, 179.9, angles_num, dtype="float32")
-    P = int(np.sqrt(2) * N_size)  # detectors size
+Generate the analytical sinogram
+--------------------------------
 
-    # create sinogram analytically
-    sino_an = TomoP2D.ModelSino(model, N_size, P, angles, path_library2D)
+Continue in the same Python session. TomoPhantom accepts angles in degrees;
+``endpoint=False`` avoids duplicating the parallel-beam view at 180 degrees.
+The detector width covers the image diagonal. The returned sinogram is ordered
+as ``(views, detector_columns)``.
 
-.. figure::  ../_static/tutorials/model_sino4.png
-    :scale: 70 %
-    :alt: model sino 4
-    
+.. code-block:: python
+
+    view_count = int(np.pi * N_size / 2)
+    angles = np.linspace(0, 180, view_count, endpoint=False, dtype=np.float32)
+    detector_width = int(np.ceil(np.sqrt(2) * N_size))
+    sinogram = TomoP2D.ModelSino(
+        model, N_size, detector_width, angles, str(library)
+    )
+    assert sinogram.shape == (view_count, detector_width)
+
+    plt.imshow(sinogram, cmap="gray", aspect="auto")
+    plt.xlabel("Detector column")
+    plt.ylabel("View index")
+    plt.title("Analytical sinogram")
+    plt.colorbar()
+    plt.show()
+
+The sinogram is calculated from the analytical objects, rather than by
+projecting the sampled image. These two discretisations need not agree exactly.
+For a phantom defined directly in Python, continue with :ref:`tutorial_object`.
+For noise simulation and GPU reconstruction with ToMoBAR 2026.4, use the
+:doc:`2D notebook <../jup_notebooks/model2D>`; for volumes and alignment, use the
+:doc:`3D notebook <../jup_notebooks/model3D>`.

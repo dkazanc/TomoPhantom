@@ -10,6 +10,7 @@ Recursively adding objects and sinos one can build a required model
 @author: Daniil Kazantsev
 """
 
+# Reconstruction requires ToMoBAR >= 2026.4, ASTRA >= 2.5 and an NVIDIA GPU.
 import numpy as np
 import matplotlib.pyplot as plt
 from tomophantom import TomoP2D
@@ -68,16 +69,16 @@ print("%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%")
 print("Reconstructing analytical sinogram using FBP (tomobar)...")
 print("%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%")
 # initialise tomobar reconstruction class ONCE
-from tomobar.methodsDIR import RecToolsDIR
+from tomobar.reconstruction.direct import DirectReconstructor
+from tomobar.geometry import Parallel2DGeometry, Volume2DGeometry
 
-RectoolsDIR = RecToolsDIR(
-    DetectorsDimH=P,  # DetectorsDimH # detector dimension (horizontal)
-    DetectorsDimH_pad=0,  # Padding size of horizontal detector
-    DetectorsDimV=None,  # DetectorsDimV # detector dimension (vertical) for 3D case only
-    CenterRotOffset=None,  # Center of Rotation (CoR) scalar (for 3D case only)
-    AnglesVec=angles_rad,  # array of angles in radians
-    ObjSize=N_size,  # a scalar to define reconstructed object dimensions
-    device_projector="cpu",
+RectoolsDIR = DirectReconstructor(
+    projection_geometry=Parallel2DGeometry(
+        angles=angles_rad, detector_shape=(P,), centre_of_rotation=0.0
+    ),
+    volume_geometry=Volume2DGeometry(shape=(N_size, N_size)),
+    detector_padding=0,
+    device_index=0,
 )
 
 FBPrec = RectoolsDIR.FBP(sino_an)
@@ -135,20 +136,19 @@ print("%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%")
 print("Reconstructing analytical sinogram using FBP (tomobar)...")
 print("%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%")
 # initialise tomobar reconstruction class ONCE
-from tomobar.methodsDIR import RecToolsDIR
 
-RectoolsDIR = RecToolsDIR(
-    DetectorsDimH=P,  # DetectorsDimH # detector dimension (horizontal)
-    DetectorsDimH_pad=0,  # Padding size of horizontal detector
-    DetectorsDimV=None,  # DetectorsDimV # detector dimension (vertical) for 3D case only
-    CenterRotOffset=None,  # Center of Rotation (CoR) scalar (for 3D case only)
-    AnglesVec=angles_rad,  # array of angles in radians
-    ObjSize=N_size,  # a scalar to define reconstructed object dimensions
-    device_projector="cpu",
+RectoolsDIR.close()
+RectoolsDIR = DirectReconstructor(
+    projection_geometry=Parallel2DGeometry(
+        angles=angles_rad, detector_shape=(P,), centre_of_rotation=0.0
+    ),
+    volume_geometry=Volume2DGeometry(shape=(N_size, N_size)),
+    detector_padding=0,
+    device_index=0,
 )
 
 
-sino_num_ASTRA = RectoolsDIR.FORWPROJ(phantom_2D)  # generate numerical sino (Ax)
+sino_num_ASTRA = RectoolsDIR.forward(phantom_2D)  # generate numerical sino (Ax)
 # x = Atools.backproj(sino_an) # generate backprojection (A'b)
 
 plt.figure(3)
@@ -181,3 +181,6 @@ plt.title("FBP rec differences")
 rmse2 = np.linalg.norm(FBPrec1 - FBPrec2) / np.linalg.norm(FBPrec2)
 
 # %%
+
+# Release cached ASTRA projector handles.
+RectoolsDIR.close()

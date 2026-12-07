@@ -12,8 +12,4 @@ Tomophantom Modules
 .. toctree::
    :glob:
 
-   ../api/tomophantom.TomoP2D
-   ../api/tomophantom.TomoP3D  
-   ../api/tomophantom.artefacts  
-   ../api/tomophantom.flatsgen
-   ../api/tomophantom.generator  
+   ../api/tomophantom

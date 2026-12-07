@@ -29,10 +29,26 @@ One can also install TomoPhantom with the reconstruction tools as dependencies:
 
 .. code-block:: console
 
-   $ $ conda install -c httomo -c conda-forge tomophantom tomobar astra-toolbox ccpi-regulariser
+   $ conda install -c httomo -c conda-forge tomophantom "tomobar>=2026.4" "astra-toolbox>=2.5" "cupy>=14"
+
+The reconstruction demos and notebooks target the refactored ToMoBAR 2026.4 API
+and require an NVIDIA GPU. They are incompatible with ToMoBAR 2026.3 and earlier.
+ToMoBAR provides native regularisers; CCPi-Regularisation-Toolkit is not required.
+
+The 2D Fourier examples now use ``FOURIER_INV`` with a single detector row,
+replacing the removed Fourier interpolation method. Numerical results can differ
+from the older examples. FISTA regularisation scaling has also changed; treat the
+demo strengths as starting points and retune them for your data.
 
 The above should work for Linux and Windows, however, the Mac OS users need to build TomoPhantom following this :ref:`ref_installation_condabuild` guide.
 
+
+The tutorial plots require Matplotlib. To run the notebooks interactively,
+install it together with JupyterLab in the same environment:
+
+.. code-block:: console
+
+   $ conda install -c conda-forge matplotlib jupyterlab
 
 Developers environment
 +++++++++++++++++++++++

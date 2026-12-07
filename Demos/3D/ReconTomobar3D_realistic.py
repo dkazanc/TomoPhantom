@@ -10,9 +10,9 @@ together with normalisation errors. This simulates more challeneging data for
 reconstruction.
 
 >>>>> Dependencies (reconstruction): <<<<<
-1. ASTRA toolbox
-2. ToMoBAR
-3. CuPy
+1. ASTRA toolbox >= 2.5 (NVIDIA GPU required)
+2. ToMoBAR >= 2026.4
+3. CuPy >= 14
 
 @author: Daniil Kazantsev
 """
@@ -111,12 +111,17 @@ plt.title("A selected simulated flat-field")
 plt.show()
 # %%
 print("Normalise projections using ToMoBAR software")
-from tomobar.supp.suppTools import normaliser
+from tomobar.preprocessing import normaliser
 
 # normalise the data, the required format is [detectorsX, Projections, detectorsY]
 projData3D_norm = np.float32(
     normaliser(
-        projData3D_raw, flats_combined3D, darks=None, log="true", method="mean", axis=1
+        projData3D_raw,
+        flats_combined3D,
+        darks=None,
+        log=True,
+        method="mean",
+        axis=1,
     )
 )
 projData3D_norm *= intens_max_clean
@@ -135,16 +140,16 @@ plt.imshow(projData3D_norm[:, :, sliceSel], vmin=0, vmax=intens_max_clean)
 plt.title("Tangentogram view")
 plt.show()
 # %%
-from tomobar.methodsDIR import RecToolsDIR
+from tomobar.reconstruction.direct import DirectReconstructor
+from tomobar.geometry import Parallel3DGeometry, Volume3DGeometry
 
-RectoolsDIR = RecToolsDIR(
-    DetectorsDimH=Horiz_det,  # DetectorsDimH # detector dimension (horizontal)
-    DetectorsDimH_pad=0,  # Padding size of horizontal detector
-    DetectorsDimV=Vert_det,  # DetectorsDimV # detector dimension (vertical) for 3D case only
-    CenterRotOffset=None,  # Center of Rotation (CoR) scalar (for 3D case only)
-    AnglesVec=angles_rad,  # array of angles in radians
-    ObjSize=N_size,  # a scalar to define reconstructed object dimensions
-    device_projector="gpu",
+RectoolsDIR = DirectReconstructor(
+    projection_geometry=Parallel3DGeometry.tomography(
+        angles=angles_rad, detector_shape=(Vert_det, Horiz_det), centre_of_rotation=0.0
+    ),
+    volume_geometry=Volume3DGeometry(shape=(Vert_det, N_size, N_size)),
+    detector_padding=0,
+    device_index=0,
 )
 
 print("Reconstruction using FBP from tomobar")
@@ -177,44 +182,34 @@ print("Reconstructing with FISTA-OS-TV method using tomobar")
 print("%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%")
 # ! you will need to have CuPy installed to be able to run iterative methods
 import cupy as cp
-from tomobar.methodsIR_CuPy import RecToolsIRCuPy
+from tomobar.reconstruction.iterative import IterativeReconstructor
+from tomobar.options import Regularisation
 
-input_data_labels = ["detY", "angles", "detX"]
-
-
-Rectools = RecToolsIRCuPy(
-    DetectorsDimH=Horiz_det,  # DetectorsDimH # detector dimension (horizontal)
-    DetectorsDimH_pad=0,  # Padding size of horizontal detector
-    DetectorsDimV=Vert_det,  # DetectorsDimV # detector dimension (vertical) for 3D case only
-    CenterRotOffset=0.0,  # Center of Rotation (CoR) scalar (for 3D case only)
-    AnglesVec=angles_rad,  # array of angles in radians
-    ObjSize=N_size,  # a scalar to define reconstructed object dimensions
-    device_projector=0,
-    OS_number=10,  # The number of ordered subsets
+Rectools = IterativeReconstructor(
+    projection_geometry=Parallel3DGeometry.tomography(
+        angles=angles_rad, detector_shape=(Vert_det, Horiz_det), centre_of_rotation=0.0
+    ),
+    volume_geometry=Volume3DGeometry(shape=(Vert_det, N_size, N_size)),
+    detector_padding=0,
+    device_index=0,
+    num_subsets=10,
 )
 
-# prepare dictionaries with parameters:
-_data_ = {
-    "data_fidelity": "LS",
-    "projection_data": cp.asarray(projData3D_norm),  # Normalised projection data
-    "data_axes_labels_order": input_data_labels,
-}
+# Configure projections and solver settings:
+projections = cp.asarray(projData3D_norm)
 
-lc = Rectools.powermethod(
-    _data_
-)  # calculate Lipschitz constant (run once to initialise)
+lc = Rectools.powermethod()  # calculate Lipschitz constant (run once to initialise)
 
 # algorithm parameters
-_algorithm_ = {"iterations": 15, "lipschitz_const": lc}
+iterations = 15
 
-_regularisation_ = {
-    "method": "PD_TV",  # Selected regularisation method
-    "regul_param": 0.00005,  # Regularisation parameter
-    "iterations": 40,  # The number of regularisation iterations
-    "half_precision": True,  # enabling half-precision calculation
-}
+tv = Regularisation(
+    method="PD_TV", iterations=40, half_precision=True, strength=10
+)
 
-RecFISTA_os_reg = Rectools.FISTA(_data_, _algorithm_, _regularisation_)
+RecFISTA_os_reg = Rectools.FISTA(
+    projections, iterations=iterations, lipschitz_constant=lc, regularisation=tv
+)
 
 
 RecFISTA_os_reg = cp.asnumpy(RecFISTA_os_reg)
@@ -234,3 +229,7 @@ plt.imshow(RecFISTA_os_reg[:, :, sliceSel], vmin=0, vmax=max_val)
 plt.title("3D FISTA-TV Reconstruction, sagittal view")
 plt.show()
 # %%
+
+# Release cached ASTRA projector handles.
+Rectools.close()
+RectoolsDIR.close()
