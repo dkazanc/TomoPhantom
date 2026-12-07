@@ -7,6 +7,7 @@ If one needs to modify/add phantoms, please edit Phantom2DLibrary.dat
 @author: Daniil Kazantsev
 """
 
+# Reconstruction requires ToMoBAR >= 2026.4, ASTRA >= 2.5 and an NVIDIA GPU.
 import numpy as np
 import timeit
 import matplotlib.pyplot as plt
@@ -79,23 +80,28 @@ plt.title("{}" "{}".format("Numerical sinogram of model no.", model))
 # %%
 
 ###################################################################
-from tomobar.methodsDIR import RecToolsDIR
+from tomobar.reconstruction.direct import DirectReconstructor
+from tomobar.geometry import (
+    Parallel2DGeometry,
+    Parallel3DGeometry,
+    Volume2DGeometry,
+    Volume3DGeometry,
+)
 
 angles_rad = angles * (np.pi / 180.0)
 
 # get numerical sinogram (ASTRA-toolbox)
-Rectools = RecToolsDIR(
-    DetectorsDimH=P,  # DetectorsDimH # detector dimension (horizontal)
-    DetectorsDimH_pad=0,  # Padding size of horizontal detector
-    DetectorsDimV=None,  # DetectorsDimV # detector dimension (vertical) for 3D case only
-    CenterRotOffset=0.0,  # Center of Rotation (CoR) scalar (for 3D case only)
-    AnglesVec=angles_rad,  # array of angles in radians
-    ObjSize=N_size,  # a scalar to define reconstructed object dimensions
-    device_projector="cpu",
+Rectools = DirectReconstructor(
+    projection_geometry=Parallel2DGeometry(
+        angles=angles_rad, detector_shape=(P,), centre_of_rotation=0.0
+    ),
+    volume_geometry=Volume2DGeometry(shape=(N_size, N_size)),
+    detector_padding=0,
+    device_index=0,
 )
 
 tic = timeit.default_timer()
-sino_num_ASTRA = Rectools.FORWPROJ(phantom_2D)  # generate numerical sino (Ax)
+sino_num_ASTRA = Rectools.forward(phantom_2D)  # generate numerical sino (Ax)
 toc = timeit.default_timer()
 Run_time = toc - tic
 print("Numerical (ASTRA) sinogram has been generated in {} seconds".format(Run_time))
@@ -107,15 +113,24 @@ plt.colorbar(ticks=[0, 150, 250], orientation="vertical")
 plt.title("{}" "{}".format("Numerical sinogram (ASTRA) of model no.", model))
 # %%
 print("%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%")
-print("Reconstructing analytical sinogram using Fourier Slice method")
+print("Reconstructing analytical sinogram using Fourier inversion method")
 print("%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%")
 
-RecFourier = Rectools.FOURIER(sino_an, method="linear")
+with DirectReconstructor(
+    # TomoP2D sinograms need reversed angles with the 3D single-slice projector.
+    projection_geometry=Parallel3DGeometry.tomography(
+        angles=-angles_rad, detector_shape=(1, P)
+    ),
+    volume_geometry=Volume3DGeometry(shape=(1, N_size, N_size)),
+) as fourier_rec:
+    import cupy as cp
+
+    RecFourier = cp.asnumpy(fourier_rec.FOURIER_INV(sino_an[None, :, :]))[0]
 
 plt.figure()
 plt.imshow(RecFourier, vmin=0, vmax=1, cmap="BuPu")
 plt.colorbar(ticks=[0, 0.5, 1], orientation="vertical")
-plt.title("Fourier slice reconstruction")
+plt.title("Fourier inversion reconstruction")
 # %%
 print("%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%")
 print("Reconstructing analytical sinogram using FBP (tomobar)...")
@@ -160,3 +175,6 @@ Qtools = QualityTools(phantom_2D, FBPrec2)
 RMSE_FBP2 = Qtools.rmse()
 print("RMSE for FBP (analyt) {}".format(RMSE_FBP1))
 print("RMSE for FBP (numeric) {}".format(RMSE_FBP2))
+
+# Release cached ASTRA projector handles.
+Rectools.close()

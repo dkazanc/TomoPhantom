@@ -1,3 +1,4 @@
+# Reconstruction requires ToMoBAR >= 2026.4, ASTRA >= 2.5 and an NVIDIA GPU.
 import timeit
 import os
 import matplotlib.pyplot as plt
@@ -93,16 +94,16 @@ plt.show()
 scl = max(abs(prj.max()), abs(prj.min()))
 prj /= scl
 # %%
-from tomobar.methodsDIR import RecToolsDIR
+from tomobar.reconstruction.direct import DirectReconstructor
+from tomobar.geometry import Parallel3DGeometry, Volume3DGeometry
 
-RectoolsDIR = RecToolsDIR(
-    DetectorsDimH=Horiz_det,  # Horizontal detector dimension
-    DetectorsDimH_pad=0,  # Padding size of horizontal detector
-    DetectorsDimV=Vert_det,  # Vertical detector dimension (3D case)
-    CenterRotOffset=0.0,  # Center of Rotation scalar
-    AnglesVec=angles_rad,  # A vector of projection angles in radians
-    ObjSize=N_size,  # Reconstructed object dimensions (scalar)
-    device_projector="gpu",
+RectoolsDIR = DirectReconstructor(
+    projection_geometry=Parallel3DGeometry.tomography(
+        angles=angles_rad, detector_shape=(Vert_det, Horiz_det), centre_of_rotation=0.0
+    ),
+    volume_geometry=Volume3DGeometry(shape=(Vert_det, N_size, N_size)),
+    detector_padding=0,
+    device_index=0,
 )
 
 recon_nocorr = RectoolsDIR.FBP(prj)
@@ -124,16 +125,18 @@ plt.show()
 
 # %%
 # perform reconstruction with EXACT shifts
-from tomobar.methodsDIR import RecToolsDIR
 
-RectoolsDIR = RecToolsDIR(
-    DetectorsDimH=Horiz_det,  # Horizontal detector dimension
-    DetectorsDimH_pad=0,  # Padding size of horizontal detector
-    DetectorsDimV=Vert_det,  # Vertical detector dimension (3D case)
-    CenterRotOffset=-shifts_exact,  # Center of Rotation scalar
-    AnglesVec=angles_rad,  # A vector of projection angles in radians
-    ObjSize=N_size,  # Reconstructed object dimensions (scalar)
-    device_projector="gpu",
+RectoolsDIR.close()
+RectoolsDIR = DirectReconstructor(
+    projection_geometry=Parallel3DGeometry.tomography(
+        angles=angles_rad,
+        detector_shape=(Vert_det, Horiz_det),
+        centre_of_rotation=0.0,
+        detector_shifts=-shifts_exact,
+    ),
+    volume_geometry=Volume3DGeometry(shape=(Vert_det, N_size, N_size)),
+    detector_padding=0,
+    device_index=0,
 )
 
 FBPrec_exact = RectoolsDIR.FBP(prj)
@@ -153,59 +156,43 @@ plt.imshow(FBPrec_exact[:, :, sliceSel])
 plt.title("3D exact Recon, sagittal view")
 plt.show()
 # %%
+# Estimate detector shifts with ToMoBAR's reconstruction/reprojection alignment.
+# Start from centred geometry; the exact simulated shifts are not supplied.
+import cupy as cp
+from tomobar.reconstruction.iterative import IterativeReconstructor
 
-# %%
-######################################################
-############# Identify projection shifts #############
-######################################################
-# Based on alignment algorithm by D. Gursoy (see TomoPy package)
-# use phase cross correlation to identify shifts
-# TODO: Needs more work to get it working!
-from skimage.registration import phase_cross_correlation
-from tomobar.methodsDIR import RecToolsDIR
-
-scl = max(abs(prj.max()), abs(prj.min()))
-prj /= scl
-
-iter_number = 20  # the number of algorithm iterations
-shifts_estimated = np.zeros([angles_rad.size, 2], dtype="float32")
-
-RectoolsDIR = RecToolsDIR(
-    DetectorsDimH=Horiz_det,  # Horizontal detector dimension
-    DetectorsDimH_pad=0,  # Padding size of horizontal detector
-    DetectorsDimV=Vert_det,  # Vertical detector dimension (3D case)
-    CenterRotOffset=shifts_estimated,  # Center of Rotation scalar
-    AnglesVec=angles_rad,  # A vector of projection angles in radians
-    ObjSize=N_size,  # Reconstructed object dimensions (scalar)
-    device_projector="gpu",
-)
-
-recon = RectoolsDIR.FBP(prj)
-
-for iteration in range(0, iter_number):
-    # re-project the reconstructed image
-    reproj = RectoolsDIR.FORWPROJ(recon)
-
-    for m in range(0, angles_rad.size):
-        # Register current projection in sub-pixel precision
-        shift, error, diffphase = phase_cross_correlation(
-            prj[:, m, :], reproj[:, m, :], upsample_factor=2
-        )
-        shifts_estimated[m, 0] += shift[1]
-        shifts_estimated[m, 1] += shift[0]
-
-    # reconstruct with the estimated shifts
-    RectoolsDIR = RecToolsDIR(
-        DetectorsDimH=Horiz_det,  # Horizontal detector dimension
-        DetectorsDimH_pad=0,  # Padding size of horizontal detector
-        DetectorsDimV=Vert_det,  # Vertical detector dimension (3D case)
-        CenterRotOffset=shifts_estimated,  # Center of Rotation scalar + shifts passed
-        AnglesVec=angles_rad,  # A vector of projection angles in radians
-        ObjSize=N_size,  # Reconstructed object dimensions (scalar)
-        device_projector="gpu",
+RectoolsDIR.close()
+with IterativeReconstructor(
+    projection_geometry=Parallel3DGeometry.tomography(
+        angles=angles_rad,
+        detector_shape=(Vert_det, Horiz_det),
+    ),
+    volume_geometry=Volume3DGeometry(shape=(Vert_det, N_size, N_size)),
+    device_index=0,
+) as alignment_rec:
+    alignment = alignment_rec.align(
+        prj,
+        iterations=20,  # Maximum number of alignment cycles.
+        reconstruction_method="SIRT",
+        reconstruction_iterations=10,  # SIRT updates per alignment cycle.
+        final_reconstruction_iterations=50,
+        upsample_factor=10,  # Registration precision of 0.1 detector pixels.
+        registration_backend="skimage",
+        taper=False,
+        relaxation=0.8,
+        max_shift=5.0,
+        tolerance=0.05,
+        recon_mask_radius=None,
     )
+    recon = cp.asnumpy(alignment.image)
+    # Absolute detector offsets (horizontal, vertical), opposite to image motion.
+    # The default alignment reference preserves the mean starting shift.
+    shifts_estimated = alignment.shifts
 
-    recon = RectoolsDIR.FBP(prj)
+print("Alignment cycles:", len(alignment.convergence))
+print("Converged:", alignment.converged)
+print("Initial relative reprojection error:", alignment.residuals[0])
+print("Final relative reprojection error:", alignment.residuals[-1])
 
 sliceSel = int(0.5 * N_size)
 plt.figure()

@@ -9,6 +9,7 @@ Recursively adding objects one can build a required model with the corresponding
 @author: Daniil Kazantsev
 """
 
+# Reconstruction requires ToMoBAR >= 2026.4, ASTRA >= 2.5 and an NVIDIA GPU.
 import numpy as np
 import matplotlib.pyplot as plt
 from tomophantom import TomoP3D
@@ -85,18 +86,18 @@ plt.title("Tangentogram view")
 plt.show()
 # %%
 
-from tomobar.methodsDIR import RecToolsDIR
+from tomobar.reconstruction.direct import DirectReconstructor
+from tomobar.geometry import Parallel3DGeometry, Volume3DGeometry
 
 angles_rad = angles * (np.pi / 180.0)
 
-RectoolsDIR = RecToolsDIR(
-    DetectorsDimH=Horiz_det,  # DetectorsDimH # detector dimension (horizontal)
-    DetectorsDimH_pad=0,  # Padding size of horizontal detector
-    DetectorsDimV=Vert_det,  # DetectorsDimV # detector dimension (vertical) for 3D case only
-    CenterRotOffset=None,  # Center of Rotation (CoR) scalar (for 3D case only)
-    AnglesVec=angles_rad,  # array of angles in radians
-    ObjSize=N3D_size,  # a scalar to define reconstructed object dimensions
-    device_projector="gpu",
+RectoolsDIR = DirectReconstructor(
+    projection_geometry=Parallel3DGeometry.tomography(
+        angles=angles_rad, detector_shape=(Vert_det, Horiz_det), centre_of_rotation=0.0
+    ),
+    volume_geometry=Volume3DGeometry(shape=(Vert_det, N3D_size, N3D_size)),
+    detector_padding=0,
+    device_index=0,
 )
 
 print("Reconstruction using FBP from tomobar")
@@ -118,3 +119,6 @@ plt.subplot(133)
 plt.imshow(recNumerical[:, :, sliceSel], vmin=0, vmax=max_val)
 plt.title("3D Reconstruction, sagittal view")
 plt.show()
+
+# Release cached ASTRA projector handles.
+RectoolsDIR.close()

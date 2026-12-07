@@ -29,9 +29,9 @@
     :maxdepth: 2
     
     tutorials/model_tutorial
+    tutorials/object_tutorial
     jup_notebooks/model2D
     jup_notebooks/model3D
-    tutorials/object_tutorial
     jup_notebooks/Random2Dphantom_artifacts
 
 

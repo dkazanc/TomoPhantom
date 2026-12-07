@@ -5,7 +5,6 @@
 import os
 import sys
 from datetime import date
-from unittest import mock
 
 # If extensions (or modules to document with autodoc) are in another directory,
 # add these directories to sys.path here. If the directory is relative to the
@@ -13,37 +12,11 @@ from unittest import mock
 
 sys.path.insert(0, os.path.abspath("../.."))
 
-# -- Mock imports -------------------------------------------------------------
-MOCK_MODULES = [
-    "ctypes",
-    "tomophantom.ctypes",
-    "tomophantom.ctypes.dtype",
-    "tomophantom.ctypes.external",
-    "scipy.special",
-    "scipy.ndimage",
-    "tomophantom.supp.speckle_routines",
-]
-
-for mod_name in MOCK_MODULES:
-    sys.modules[mod_name] = mock.Mock()
-
-autodoc_mock_imports = [
-    "ctypes",
-    "tomophantom.ctypes",
-    "tomophantom.ctypes.dtype",
-    "tomophantom.ctypes.external",
-    "scipy.special",
-    "scipy.ndimage",
-    "tomophantom.supp.speckle_routines",
-]
-
-
-class CustomMock(mock.Mock):
-    def __repr__(self):
-        return "<np.ndarray>"
-
-
-sys.modules["numpy"] = CustomMock()
+# Mock only the native bindings during autodoc; never replace standard-library
+# ctypes or NumPy globally, as notebook rendering needs their real modules.
+autodoc_mock_imports = ["tomophantom.ctypes.external"]
+# This native module is intentionally mocked in CPU-only documentation builds.
+suppress_warnings = ["autodoc.mocked_object"]
 
 # ------------------------------------------------------------------------------
 
@@ -81,6 +54,10 @@ extensions = [
     "sphinx.ext.githubpages",
     # Generate .nojekyll file for git pages build
 ]
+
+# Tutorials include outputs generated in a GPU environment. Documentation
+# builds render those outputs without requiring CUDA or running notebooks.
+nbsphinx_execute = "never"
 
 autosummary_generate = True
 numfig = True

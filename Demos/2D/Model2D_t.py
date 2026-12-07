@@ -11,13 +11,14 @@ Phantom3DLibrary.dat
 
 >>>>> Optional dependencies (reconstruction mainly): <<<<<
 1. ASTRA toolbox: conda install -c astra-toolbox astra-toolbox
-2. tomobar: conda install -c dkazanc tomobar
+2. ToMoBAR >= 2026.4 with ASTRA >= 2.5 and CuPy >= 14 (NVIDIA GPU required)
 or install from https://github.com/dkazanc/ToMoBAR
 
 
 @author: Daniil Kazantsev
 """
 
+# Reconstruction requires ToMoBAR >= 2026.4, ASTRA >= 2.5 and an NVIDIA GPU.
 import numpy as np
 import matplotlib.pyplot as plt
 import os
@@ -63,16 +64,16 @@ print("%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%")
 print("Reconstructing analytical sinogram using FBP (tomobar)...")
 print("%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%")
 # initialise tomobar reconstruction class ONCE
-from tomobar.methodsDIR import RecToolsDIR
+from tomobar.reconstruction.direct import DirectReconstructor
+from tomobar.geometry import Parallel2DGeometry, Volume2DGeometry
 
-RectoolsDIR = RecToolsDIR(
-    DetectorsDimH=P,  # DetectorsDimH # detector dimension (horizontal)
-    DetectorsDimH_pad=0,  # Padding size of horizontal detector
-    DetectorsDimV=None,  # DetectorsDimV # detector dimension (vertical) for 3D case only
-    CenterRotOffset=None,  # Center of Rotation (CoR) scalar (for 3D case only)
-    AnglesVec=angles_rad,  # array of angles in radians
-    ObjSize=N_size,  # a scalar to define reconstructed object dimensions
-    device_projector="cpu",
+RectoolsDIR = DirectReconstructor(
+    projection_geometry=Parallel2DGeometry(
+        angles=angles_rad, detector_shape=(P,), centre_of_rotation=0.0
+    ),
+    volume_geometry=Volume2DGeometry(shape=(N_size, N_size)),
+    detector_padding=0,
+    device_index=0,
 )
 
 FBPrec = RectoolsDIR.FBP(sino[15, :, :].transpose())  # reconstruct one frame
@@ -81,3 +82,6 @@ plt.figure(3)
 plt.imshow(FBPrec, vmin=0, vmax=1)
 plt.title("FBP Reconstructed Phantom")
 # %%
+
+# Release cached ASTRA projector handles.
+RectoolsDIR.close()
